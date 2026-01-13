@@ -84,33 +84,50 @@ function handleUpload(e) {
     const file = e.target.files[0];
     if (!file) return;
 
-    // Set Context
-    currentPatientFile = file.name.includes('juan') ? 'paciente_juan.fastq' :
-        file.name.includes('maria') ? 'paciente_maria.fastq' :
-            file.name.includes('control') ? 'control_negativo.fastq' :
-                'paciente_juan.fastq'; // Default fallback
-
     // Show Progress
     document.querySelector('#file-name').textContent = file.name;
     document.querySelector('.upload-zone').classList.add('hidden');
     uploadProgress.classList.remove('hidden');
 
-    // Simulate Processing Steps
-    let progress = 0;
-    const interval = setInterval(() => {
-        progress += 2; // Speed up specific for demo
-        progressBar.style.width = `${progress}%`;
+    // Read file content to identify which sample it is
+    const reader = new FileReader();
+    reader.onload = function (event) {
+        const content = event.target.result;
 
-        // Update Steps Visuals
-        if (progress > 30) activateStep(1);
-        if (progress > 60) activateStep(2);
-        if (progress > 90) activateStep(3);
-
-        if (progress >= 100) {
-            clearInterval(interval);
-            setTimeout(showResults, 800);
+        // Identify patient based on file content
+        if (content.includes('SEQ_ID001_CTRL')) {
+            currentPatientFile = 'control_negativo.fastq';
+        } else if (content.includes('AGCTTTTCATTCTGACTGCAACGGGCAATATGTCTCTGTGTGGATTAAAAAAAGAGTGTCTGATAGCAGC')) {
+            currentPatientFile = 'paciente_maria.fastq';
+        } else if (content.includes('GATTTGGGGTTCAAAGCAGTATCGATCAAATAGTAAATCCATTTGTTCAACTCACAGTTT')) {
+            currentPatientFile = 'paciente_juan.fastq';
+        } else {
+            // Fallback to filename detection
+            currentPatientFile = file.name.includes('juan') ? 'paciente_juan.fastq' :
+                file.name.includes('maria') ? 'paciente_maria.fastq' :
+                    file.name.includes('control') ? 'control_negativo.fastq' :
+                        'paciente_juan.fastq';
         }
-    }, 50);
+
+        // Simulate Processing Steps
+        let progress = 0;
+        const interval = setInterval(() => {
+            progress += 2; // Speed up specific for demo
+            progressBar.style.width = `${progress}%`;
+
+            // Update Steps Visuals
+            if (progress > 30) activateStep(1);
+            if (progress > 60) activateStep(2);
+            if (progress > 90) activateStep(3);
+
+            if (progress >= 100) {
+                clearInterval(interval);
+                setTimeout(showResults, 800);
+            }
+        }, 50);
+    };
+
+    reader.readAsText(file);
 }
 
 function activateStep(stepNum) {
@@ -139,30 +156,95 @@ function renderTable() {
     variantsTableBody.innerHTML = '';
     const showBenign = toggleBenign.checked;
 
-    mockVariants.forEach(v => {
+    // Get current patient data
+    const pData = patientsDatabase[currentPatientFile] || patientsDatabase['paciente_juan.fastq'];
+    const variants = pData.variants;
+
+    variants.forEach(v => {
         if (v.type === 'green' && !showBenign) return;
 
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td><span class="tag ${v.type}">
+            <td><span class="tag ${v.type}" data-tooltip="${getTooltipText(v.type)}">
                 ${getIcon(v.type)} ${v.classification}
             </span></td>
             <td><strong>${v.gene}</strong></td>
-            <td>${v.variant} <small>(${v.id})</small></td>
+            <td>${v.variant} <small>(${v.id || 'N/A'})</small></td>
             <td>${v.classification}</td>
             <td>${v.phenotype}</td>
             <td>
-                <button class="btn-secondary btn-sm" onclick="openClinVarModal('${v.id}')"><i class="fa-solid fa-eye"></i> Ver Detalle</button>
+                <button class="btn-secondary btn-sm" onclick="openClinVarModal('${v.id || v.gene}')"><i class="fa-solid fa-eye"></i> Ver Detalle</button>
             </td>
         `;
         variantsTableBody.appendChild(row);
     });
+
+    // Show message if no variants to display
+    if (variantsTableBody.children.length === 0) {
+        const row = document.createElement('tr');
+        row.innerHTML = '<td colspan="6" style="text-align:center; color:#999; padding: 2rem;">No hay variantes para mostrar con los filtros actuales</td>';
+        variantsTableBody.appendChild(row);
+    }
+
+    // Initialize tooltips after rendering
+    initializeTooltips();
+}
+
+/* Tooltip System */
+let tooltipElement = null;
+
+function initializeTooltips() {
+    // Create tooltip element if it doesn't exist
+    if (!tooltipElement) {
+        tooltipElement = document.createElement('div');
+        tooltipElement.className = 'custom-tooltip';
+        document.body.appendChild(tooltipElement);
+    }
+
+    // Add event listeners to all tags
+    document.querySelectorAll('.tag[data-tooltip]').forEach(tag => {
+        tag.addEventListener('mouseenter', showTooltip);
+        tag.addEventListener('mouseleave', hideTooltip);
+        tag.addEventListener('mousemove', updateTooltipPosition);
+    });
+}
+
+function showTooltip(e) {
+    const text = e.currentTarget.getAttribute('data-tooltip');
+    if (!text) return;
+
+    tooltipElement.textContent = text;
+    tooltipElement.classList.add('show');
+    updateTooltipPosition(e);
+}
+
+function hideTooltip() {
+    tooltipElement.classList.remove('show');
+}
+
+function updateTooltipPosition(e) {
+    const tag = e.currentTarget;
+    const rect = tag.getBoundingClientRect();
+
+    // Position tooltip above the tag, centered
+    const tooltipRect = tooltipElement.getBoundingClientRect();
+    const left = rect.left + (rect.width / 2) - (tooltipRect.width / 2);
+    const top = rect.top - tooltipRect.height - 10; // 10px gap
+
+    tooltipElement.style.left = `${left}px`;
+    tooltipElement.style.top = `${top}px`;
 }
 
 function getIcon(type) {
     if (type === 'red') return '<i class="fa-solid fa-triangle-exclamation"></i>';
     if (type === 'yellow') return '<i class="fa-solid fa-circle-question"></i>';
     return '<i class="fa-solid fa-check-circle"></i>';
+}
+
+function getTooltipText(type) {
+    if (type === 'red') return 'Patogénica: Requiere atención clínica inmediata';
+    if (type === 'yellow') return 'VUS: Variante de Significado Incierto - Requiere evaluación';
+    return 'Benigna: Sin relevancia clínica conocida';
 }
 
 function exportReport() {
@@ -328,17 +410,86 @@ const patientsDatabase = {
     'paciente_juan.fastq': {
         name: 'Juan García',
         id: '99887766',
-        variants: mockVariants, // Use global mock
-        summary: 'Se detectaron múltiples variantes patogénicas asociadas a riesgo oncológico hereditario.',
+        variants: [
+            {
+                id: 'rs113993960',
+                gene: 'CFTR',
+                variant: 'c.1521_1523delCTT',
+                classification: 'Patogénica',
+                type: 'red',
+                phenotype: 'Fibrosis Quística',
+                clinvar: 'https://www.ncbi.nlm.nih.gov/clinvar/'
+            },
+            {
+                id: 'rs121908746',
+                gene: 'BRCA1',
+                variant: 'c.5266dupC',
+                classification: 'Patogénica',
+                type: 'red',
+                phenotype: 'Cáncer de Mama Hereditario',
+                clinvar: '#'
+            },
+            {
+                id: 'rs6005',
+                gene: 'F5',
+                variant: 'c.1601G>A',
+                classification: 'Incierta (VUS)',
+                type: 'yellow',
+                phenotype: 'Trombofilia (Factor V Leiden)',
+                clinvar: '#'
+            },
+            {
+                id: 'rs558239',
+                gene: 'GJB2',
+                variant: 'c.101T>C',
+                classification: 'Probablemente Benigna',
+                type: 'green',
+                phenotype: 'Sordera Autosómica',
+                clinvar: '#'
+            },
+            {
+                id: 'rs123456',
+                gene: 'MTHFR',
+                variant: 'c.677C>T',
+                classification: 'Benigna',
+                type: 'green',
+                phenotype: 'Metabolismo Folato',
+                clinvar: '#'
+            }
+        ],
+        summary: 'Se detectaron múltiples variantes patogénicas asociadas a riesgo oncológico hereditario y fibrosis quística.',
         ref: 'GP-2026-001'
     },
     'paciente_maria.fastq': {
         name: 'María López',
         id: '11223344',
         variants: [
-            { gene: 'BRCA2', variant: 'c.5946delT', classification: 'Probablemente Benigna', type: 'green', phenotype: 'Sin hallazgos significativos' }
+            {
+                id: 'rs80357906',
+                gene: 'BRCA2',
+                variant: 'c.5946delT',
+                classification: 'Probablemente Benigna',
+                type: 'green',
+                phenotype: 'Cáncer de Mama (Bajo Riesgo)'
+            },
+            {
+                id: 'rs1799963',
+                gene: 'F2',
+                variant: 'c.97G>A',
+                classification: 'Incierta (VUS)',
+                type: 'yellow',
+                phenotype: 'Protrombina - Riesgo Trombosis'
+            },
+            {
+                id: 'rs1801133',
+                gene: 'MTHFR',
+                variant: 'c.665C>T',
+                classification: 'Benigna',
+                type: 'green',
+                phenotype: 'Metabolismo Homocisteína'
+            }
         ],
-        summary: 'No se encontraron variantes patogénicas. Se recomienda seguimiento rutinario.',
+        summary: 'Se detectó una variante de significado incierto (VUS) en F2. No se encontraron variantes patogénicas. Se recomienda seguimiento rutinario.',
         ref: 'GP-2026-002'
     },
     'control_negativo.fastq': {
@@ -468,3 +619,35 @@ function loadHistoryItem(filename) {
         btn.innerHTML = '<i class="fa-regular fa-bell"></i>';
     }, 3000);
 }
+
+/* New Analysis Logic */
+function startNewAnalysis() {
+    // Hide results section
+    resultsSection.classList.add('hidden');
+
+    // Reset upload section
+    uploadSection.classList.remove('hidden');
+    uploadProgress.classList.add('hidden');
+    document.querySelector('.upload-zone').classList.remove('hidden');
+
+    // Reset progress bar
+    progressBar.style.width = '0%';
+
+    // Reset steps
+    document.querySelectorAll('.step').forEach(step => {
+        step.classList.remove('active');
+        step.classList.add('waiting');
+    });
+
+    // Reset file input
+    fileInput.value = '';
+
+    // Reset toggle
+    toggleBenign.checked = false;
+
+    // Clear table
+    variantsTableBody.innerHTML = '';
+}
+
+// Make function globally accessible
+window.startNewAnalysis = startNewAnalysis;
